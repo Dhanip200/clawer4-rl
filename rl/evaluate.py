@@ -3,6 +3,8 @@
     python rl/evaluate.py --brain B1=clawer4_policy.params --brain P1=clawer4_p1.params
     python rl/evaluate.py --brain P2=clawer4_p2.params:load --brain P3=clawer4_p3.params:load,history=10
     python rl/evaluate.py --brain P1=clawer4_p1.params --n 2 --levels 0 2 --kinds 0 2     # quick check on a PC
+    python rl/evaluate.py --brain B1=... --brain P1=... --ground test1 --out results_test1.csv   # held-out map
+      (make held-out maps first: python tools/make_terrain.py --test --seed 1 --name test1)
 
 Every robot starts on the flat patch in the middle of a tile, facing a random way, and is told to walk
 straight ahead. Each brain gets exactly the same start positions. One try ends as:
@@ -16,6 +18,7 @@ Brax is not needed (the brain file is read directly).
 """
 import argparse
 import csv
+import json
 import math
 import pickle
 import sys
@@ -29,7 +32,7 @@ import numpy as np
 from mujoco import mjx
 
 from clawer4_env import CTRL_DT, MAX_TORQUE, Clawer4Walk
-from terrain import KINDS, MAX_STEP
+from terrain import KINDS, step_height
 
 # m: square distance from the tile centre. The last stair step is at 1.1 m. Not further out: some neighbouring
 # tiles start higher (a wall at 1.5 m), and a robot's front feet reach it when its middle is at about 1.28 m.
@@ -191,7 +194,7 @@ def summarise(name, kind, level, r, pick):
             "time_s": avg(r["time"]), "physics_errors": int(r["bad"][pick].sum())}
 
 
-def print_tables(rows, kinds, levels):
+def print_tables(rows, kinds, levels, test=False):
     for name in dict.fromkeys(r["brain"] for r in rows):
         mine = {(r["kind"], r["level"]): r for r in rows if r["brain"] == name}
         print(f"\n{name}: success rate (fell / stuck), forward speed in m/s")
@@ -206,7 +209,7 @@ def print_tables(rows, kinds, levels):
         for kind in ("stairs_up", "stairs_dn"):
             got = [lv for lv in levels if (kind, lv) in mine and mine[(kind, lv)]["success_rate"] >= 0.8]
             if any((kind, lv) in mine for lv in levels):
-                best = f"{(0.01 + (MAX_STEP - 0.01) * max(got) / 5) * 100:.0f} cm" if got else "none of the tested steps"
+                best = f"{step_height(max(got), test) * 100:.1f} cm" if got else "none of the tested steps"
                 print(f"  highest {kind} step with >= 80% success: {best}")
 
 
@@ -221,10 +224,16 @@ def main():
     ap.add_argument("--batch", type=int, default=2000, help="robots simulated at the same time")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="results.csv")
+    ap.add_argument("--ground", default="", help="held-out map name from tools/make_terrain.py --name (default: training ground)")
     args = ap.parse_args()
     if args.seconds >= 20:
         raise SystemExit("--seconds must be under 20: env episodes end at 20 s")
 
+    test = False                                   # held-out map: read how it was made
+    if args.ground:
+        info = Path(__file__).resolve().parents[1] / "model" / f"terrain_{args.ground}.json"
+        test = json.loads(info.read_text())["test"]
+    ground_name = args.ground or "train"
     command = jp.array([args.speed, 0.0, 0.0])
     grid = [(lv, k, i) for lv in args.levels for k in args.kinds for i in range(args.n)]
     levels = np.array([g[0] for g in grid], np.int32)
@@ -237,7 +246,7 @@ def main():
     for text in args.brain:
         name, path, env_args = parse_brain(text)
         policy, n_in = load_brain(path)
-        env = Clawer4Walk(terrain=True, **env_args)
+        env = Clawer4Walk(terrain=True, ground=args.ground, **env_args)
         if env.observation_size != n_in:
             raise SystemExit(f"{name}: the brain takes {n_in} numbers but the env gives {env.observation_size} "
                              f"(missing :load or history=?)")
@@ -249,8 +258,8 @@ def main():
         r = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
         for k in args.kinds:
             for lv in args.levels:
-                rows.append(summarise(name, k, lv, r, (kinds == k) & (levels == lv)))
-        robots += [{"brain": name, "kind": KINDS[k], "level": lv, "robot": i,
+                rows.append({"ground": ground_name, **summarise(name, k, lv, r, (kinds == k) & (levels == lv))})
+        robots += [{"ground": ground_name, "brain": name, "kind": KINDS[k], "level": lv, "robot": i,
                     **{m: (int(r[m][j]) if r[m].dtype == bool else round(float(r[m][j]), 4)) for m in r}}
                    for j, (lv, k, i) in enumerate(grid)]
         with open(str(Path(args.out).with_suffix("")) + "_robots.csv", "w", newline="") as f:
@@ -261,7 +270,7 @@ def main():
             w = csv.DictWriter(f, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
-    print_tables(rows, args.kinds, args.levels)
+    print_tables(rows, args.kinds, args.levels, test)
     print(f"\nsaved {args.out}")
 
 

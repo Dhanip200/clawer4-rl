@@ -60,8 +60,6 @@ except ImportError:  # no brax on this PC: same fields, enough to test the env
 
 MODEL_DIR = Path(__file__).resolve().parents[1] / "model"
 XML = MODEL_DIR / "clawer4.xml"
-TERRAIN_XML = MODEL_DIR / "clawer4_terrain.xml"
-TERRAIN_STARTS = MODEL_DIR / "terrain_starts.npy"
 FEET = ["FR_foot_site", "FL_foot_site", "RR_foot_site", "RL_foot_site"]
 
 CTRL_DT = 0.02           # policy runs at 50 Hz
@@ -100,11 +98,16 @@ REWARD_WEIGHTS = {
 
 
 class Clawer4Walk(Env):
-    def __init__(self, terrain=False, xml_path=None, load=False, history=1):
+    def __init__(self, terrain=False, xml_path=None, load=False, history=1, ground=""):
+        # ground: "" = the training ground; a name (e.g. "test1") = a map made by
+        # tools/make_terrain.py --name <name> (held-out testing only)
         self.terrain = terrain
         self.load = load
         self.history = history
-        xml_path = xml_path or (TERRAIN_XML if terrain else XML)
+        suffix = f"_{ground}" if ground else ""
+        terrain_xml = MODEL_DIR / f"clawer4_terrain{suffix}.xml"
+        terrain_starts = MODEL_DIR / f"terrain_starts{suffix}.npy"
+        xml_path = xml_path or (terrain_xml if terrain else XML)
         self.mj_model = mujoco.MjModel.from_xml_path(str(xml_path))
         # Speed-ups for GPU training (same idea as MuJoCo Playground's Go1):
         # a few solver iterations are enough at 0.002 s steps...
@@ -134,7 +137,7 @@ class Clawer4Walk(Env):
             self.ground_h = None
         self.n_kinds = 1
         if terrain:
-            self.starts = jp.array(np.load(TERRAIN_STARTS))     # [level, kind] -> x, y, ground z
+            self.starts = jp.array(np.load(terrain_starts))     # [level, kind] -> x, y, ground z
             self.n_levels, self.n_kinds = self.starts.shape[:2]
 
     # Brax wants these three
