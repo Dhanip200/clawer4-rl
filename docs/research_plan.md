@@ -94,15 +94,59 @@ and log `ReadLoad`. Fit that line and add the measured noise to the sim.
 | 2 | Measure the real robot: weight, joint limits, servo directions, load-vs-weight line | ⬜ |
 | 3 | Retrain B1 (the flat policy was lost) and save it | ✅ 21 Nov: 50M steps, 54.7 min on a T4, final score 44.4, walks 0.196 m/s for a 0.2 command (1.96 m in 10 s, 0 m sideways). Brain: `clawer4_policy.params`, video: `media/walk_b1.mp4` |
 | 4 | Add terrain + curriculum to the sim | ✅ 22 Nov: env `Clawer4Walk(terrain=True)` starts robots on tile start patches (random kind, random facing), levels up/down at episode end, foot contact + fall check now measured from the ground under the robot. `tools/test_terrain_env.py` passes. Colab practice run OK 22 Nov (score 4.4 → 11.3, robot stands; files in `final-quad-rl\p1-practice-221126`) |
-| 5 | Add load (+ noise) to the sim, train P1, P2, P3 | 🟡 P1 run 1 (22 Nov) lost: learned well (score 33.3 at 13.9M) but the Colab tab disconnected at 11:41 PM and never reconnected, nothing downloaded. Re-run 23 Nov with Drive saving |
-| 6 | Sim results table + graphs | ⬜ |
+| 5 | Add load (+ noise) to the sim, train P1, P2, P3 | 🟡 P1 trained 24 Nov (run 3; runs 1 and 2 were lost). Load and history coded, P2 and P3 not trained yet |
+| 6 | Sim results table + graphs | 🟡 24 Nov: `rl/evaluate.py` + `tools/plot_results.py`, first B1 vs P1 results (section 7.1). Preliminary: same map P1 trained on |
 | 7 | Run the policy on the ESP32 (legs in the air first) | ⬜ |
 | 8 | Real obstacle course, all policies | ⬜ |
 | 9 | Write-up: a 4-page workshop-style paper + video + GitHub | ⬜ |
 
+### 7.1 First sim results: B1 vs P1 (24 Nov, preliminary)
+
+Kaggle Commit version 5, code `d04295f`. 200 tries per box, told to walk 0.2 m/s, 15 s, random facing, same starts for both brains.
+Success = gets 1.2 m (square distance) from the tile centre without falling; the last stair step is at 1.1 m. No physics errors.
+Success rate in %:
+
+| Ground | Brain | L0 | L1 | L2 | L3 | L4 | L5 |
+|---|---|---|---|---|---|---|---|
+| Bumps | B1 | 100 | 100 | 100 | 99.5 | 89.5 | 54.5 |
+| | P1 | 100 | 100 | 100 | 100 | 100 | 99.5 |
+| Slope (2-20°) | B1 | 100 | 0 | 0 | 0 | 0 | 0 |
+| | P1 | 100 | 100 | 100 | 100 | 100 | 100 |
+| Stairs up (1-6 cm) | B1 | 100 | 0 | 0 | 0 | 0 | 0 |
+| | P1 | 100 | 100 | 90 | 5.5 | 0 | 0 |
+| Stairs down (1-6 cm) | B1 | 25.5 | 0 | 0 | 0 | 0 | 0 |
+| | P1 | 100 | 100 | 84.5 | 45.5 | 28 | 5 |
+| Blocks (1-5 cm) | B1 | 100 | 100 | 99.5 | 90.5 | 93.5 | 73.5 |
+| | P1 | 100 | 100 | 96.5 | 81 | 76.5 | 53 |
+
+- **Highest step with >= 80% success:** P1 3 cm up and 3 cm down; B1 1 cm up, none of the tested steps down.
+- **H1 so far:** supported on slopes, stairs and the hardest bumps; not on blocks, where B1 did better on these layouts.
+- P1 falls at the steps (stairs down: typical furthest point ~0.27 m, at the first step); B1 mostly gets stuck, P1 mostly falls.
+- Sideways drift per try: P1 0.23-0.45 m where it mostly succeeds, B1 0.04-0.1 m on easy ground but 0.2-0.37 m on harder blocks and
+  0.35 m on 1 cm stairs up. Servo effort on the same easy ground: P1 ~27%, B1 ~25%.
+
+**Do not quote these yet, because:**
+1. P1 was tested on the **same terrain map it trained on**. An unseen map is needed.
+2. Each level has **one fixed layout** of bumps and boxes, so 200 robots are not 200 independent tests. Blocks depend strongly on
+   direction (level 3: P1 51/51 facing -x, 34/53 facing +y; B1 is also weakest on the same sides). The 95% ranges are too narrow there.
+3. One training run per brain, so training luck is not covered.
+4. B1 stops on any tilt above level 0. Likely because it never saw tilt in training (5.6° is about 5x its usual input spread); not proven.
+5. B1 did not see rough ground in training, so it is a weak baseline on purpose. The fair rivals come later (P2, P3).
+
+**Test flaw found and fixed:** the first full run (version 4) put the finish line at 1.30 m, but some neighbouring tiles rise like a
+wall at 1.5 m and stop P1 at ~1.28 m (it looked "stuck" on 23% of easy bumps). Moved to 1.20 m and rerun. Version 4 numbers are not used.
+Part of the version 4 to 5 improvement may also come from the closer line.
+Checked with the per-robot file: on bumps and slope level 5, P1 now succeeds in all directions.
+
+**The same walls are in the TRAINING ground.** Rough estimate (simple geometry, no physics): a perfect robot walks into a wall taller than
+6 cm in about 1 in 8 episodes on bumps, slope and stairs down (levels 1-4), 3-5% on stairs up, 0% on blocks.
+Fix: flat gaps between tiles in `terrain.py`. Then P1 must be retrained to be comparable with P2.
+
+Files: `final-quad-rl\p1-241126` (summary csv + 2 graphs), `final-quad-rl\new-rl-211126` (per-robot csv). Not in the repo yet.
+
 ## ▶️ Next session (start here)
 
-**Where we are (24 Nov, 10:35):**
+**Where we are (24 Nov, 16:20):**
 - **P1 is trained (run #3, Kaggle Commit version 3, fixed level rule).** 52.9M steps in 462 min. Score on level 0: 4.4 (0M), 21.97 (5.6M),
   31.64 (11.1M), 36.91 (19.5M), then flat 35.4-37.8; final **37.79**. Average training level 0.17 (7.7M), 1.08 (12.6M), 1.80 (19.8M),
   2.3-2.8 (30-40M), about **2.8-3.0 / 5** at the end (run #2 never passed 0.36 in the lines seen).
@@ -131,16 +175,18 @@ and log `ReadLoad`. Fit that line and add the measured noise to the sim.
 - Average-level print fixed (`3096d6f`: divided by episode length).
 - Colab free GPU runs out after a few long runs (resets in ~12-24 h). Colab also disconnects long runs.
 - Google Drive mount needs the user to click the Google sign-in pop-up (Claude's Chrome control cannot reach it).
-- Kaggle: "Save & Run All (Commit)" can sit Queued for hours; the interactive session gets a GPU at once.
-  (Commit version 1 actually ended after 1 min 17 s on 23 Nov, it had the old jax[cuda12] install cell.)
+- Kaggle: Commit version 1 looked queued for hours on 23 Nov, but it had ended after 1 min 17 s (old jax[cuda12] install cell).
   Don't `pip install jax[cuda12]` on Kaggle (clashes with its jax-cuda13 plugin, fixed in `11f163a`).
 
 - **Interactive Kaggle sessions are not safe for long runs:** Kaggle asks "Are you still there?" after 40 min without edits, and
   the files are lost when the session ends. Use Save & Run All (Commit), and don't leave a sleep cell in the notebook.
 
 **Next step (24 Nov):**
-1. Results script: many robots per level and ground type, B1 vs P1 (success rate, speed, falls, sideways drift).
-2. Then P2 as a Kaggle Commit (~8 h).
+1. New test maps: several random layouts P1 has never seen, flat gaps between tiles. Build and check on the laptop, then retest B1 and P1
+   (about 1 h 20 min of GPU per full test).
+2. Find out why P1 falls on blocks and drifts sideways.
+3. Decide: put flat gaps in the training ground and retrain P1 (~8 h) before P2, or train P2 on the current ground.
+   Check how many of the week's 30 Kaggle GPU hours are left first.
 
 **Then:** train **P2** (load is already in the sim).
 
